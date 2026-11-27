@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Гра реального життя</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#e2e0d8;--accent:#1f6f5c;--accent-ink:#fff;--bad:#b3261e;--good:#1f6f5c;--soft:#e8f1ee}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161715;--card:#202220;--ink:#ecebe6;--mute:#9a9990;--line:#33352f;--accent:#4fb59b;--accent-ink:#0f1a16;--bad:#f2766d;--good:#4fb59b;--soft:#1f2c28}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#app{max-width:720px;margin:0 auto;padding:0 16px 88px}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+header b{font-size:18px}
+h2{font-size:20px;margin:8px 0 12px}
+h3{font-size:16px;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+textarea{min-height:90px;resize:vertical}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{font:inherit;border:0;border-radius:8px;padding:10px 16px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.small{padding:4px 10px;font-size:14px}
+.muted{color:var(--mute);font-size:14px}
+.big{font-size:34px;font-weight:700}
+.neg{color:var(--bad)}.pos{color:var(--good)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center}
+nav div{display:flex;max-width:720px;width:100%}
+nav button{flex:1;background:transparent;color:var(--mute);border-radius:0;padding:12px 4px;font-size:13px}
+nav button.on{color:var(--accent);font-weight:700;box-shadow:inset 0 3px 0 var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600}
+td.num,th.num{text-align:right;white-space:nowrap}
+tr.click{cursor:pointer}
+details{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--card)}
+summary{padding:12px;cursor:pointer;font-weight:600}
+details>div{padding:0 12px 10px}
+.msg{padding:8px 12px;border-radius:8px;background:var(--soft);margin:8px 0;font-size:14px}
+.msg.err{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+.banner{font-size:13px;background:var(--soft);padding:6px 12px;border-radius:8px;margin-bottom:8px}
+.login{max-width:360px;margin:12vh auto 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ВСТАВТЕ СЮДИ адресу веб-застосунку Apps Script (закінчується на /exec).
+// Якщо залишити порожнім — працює демо-режим у браузері (коди: DEMO для учня, TEACH для вчителя).
+const CONFIG = { API_URL: '' };
+
+const CASES = ['Скільки лишається до зарплати?','Телефон за 15 000 грн і дефолт людини','Легкі гроші в Telegram','Новорічний ярмарок','Чому все дорожчає?','Країна в кризі','Куди вкласти гроші','Моє перше діло або перша робота'];
+const CATS = [['rent','Оренда'],['util','Комунальні'],['food','Продукти'],['transport','Транспорт'],['phone','Зв\'язок'],['personal','Одяг і особисте'],['fun','Відпочинок'],['other','Інше']];
+const TXT = s => String(s == null ? '' : s);
+const num = x => { const n = Number(String(x).replace(/\s/g,'').replace(',','.')); return isFinite(n) && x !== '' && x != null ? n : 0; };
+const fmt = n => (Math.round(n*100)/100).toLocaleString('uk-UA') + ' грн';
+const today = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+
+function h(tag, props, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(props||{})){
+    if (k==='class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  kids.flat(Infinity).forEach(c => { if (c==null||c===false) return; e.append(c.nodeType ? c : document.createTextNode(String(c))); });
+  return e;
+}
+const caseSelect = (val, onchange) => {
+  const s = h('select', {onchange}, CASES.map((n,i) => h('option', {value:i+1}, (i+1)+'. '+n)));
+  s.value = String(val); return s;
+};
+
+const S = { code:'', user:null, tab:'char', me:null, all:null, ref:null, sel:null, caseNo:1, msg:null };
+try { S.code = sessionStorage.getItem('gorl_code') || ''; } catch(e){}
+
+// ---------- API ----------
+async function api(action, payload){
+  if (!CONFIG.API_URL) return mock(action, payload||{});
+  const r = await fetch(CONFIG.API_URL, { method:'POST', body: JSON.stringify(Object.assign({action, code:S.code}, payload||{})) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+
+function say(text, err){
+  S.msg = {text, err:!!err};
+  const el = document.getElementById('msg');
+  if (el){ el.textContent = text; el.className = 'msg' + (err ? ' err' : ''); el.hidden = false; }
+  if (!err) setTimeout(() => { const e = document.getElementById('msg'); if (e && e.textContent === text) e.hidden = true; }, 2500);
+}
+async function run(fn){ try { await fn(); } catch(e){ say(e.message || 'Помилка зв\'язку', true); } }
+
+// ---------- вхід ----------
+async function login(code){
+  S.code = code.trim();
+  const u = await api('login');
+  S.user = u;
+  try { sessionStorage.setItem('gorl_code', S.code); } catch(e){}
+  S.tab = u.role === 'teacher' ? 'students' : 'char';
+  await loadData();
+}
+async function loadData(){
+  S.ref = (await api('reference')).ref;
+  if (S.user.role === 'teacher') S.all = await api('overview'); else S.me = await api('getMe');
+  render();
+}
+function logout(){ try { sessionStorage.removeItem('gorl_code'); } catch(e){} S.code=''; S.user=null; S.me=null; S.all=null; S.sel=null; render(); }
+
+// ---------- каркас ----------
+function render(){
+  const app = document.getElementById('app');
+  app.replaceChildren();
+  if (!S.user) { app.append(loginView()); return; }
+  const teacher = S.user.role === 'teacher';
+  app.append(h('header', {}, h('b', {}, teacher ? 'Кабінет вчителя' : S.user.name), h('button', {class:'ghost small', onclick:logout}, 'Вийти')));
+  if (!CONFIG.API_URL) app.append(h('div', {class:'banner'}, 'Демо-режим: дані зберігаються лише в цьому браузері.'));
+  app.append(h('div', {id:'msg', class:'msg', hidden:true}));
+  const tabs = teacher ? [['students','Учні'],['cards','Картки'],['ref','Довідка']] : [['char','Персонаж'],['budget','Бюджет'],['wallet','Гаманець'],['refl','Рефлексія'],['ref','Довідка']];
+  const views = { char:charView, budget:budgetView, wallet:walletView, refl:reflView, ref:refView, students:studentsView, cards:cardsView };
+  app.append(views[S.tab]());
+  app.append(h('nav', {}, h('div', {}, tabs.map(([k,l]) => h('button', {class:S.tab===k?'on':'', onclick:()=>{ S.tab=k; S.sel=null; render(); }}, l)))));
+}
+
+function loginView(){
+  const inp = h('input', {placeholder:'Ваш код', autocomplete:'off', autocapitalize:'characters', value:S.code});
+  const err = h('div', {class:'muted'});
+  const go = () => login(inp.value).catch(e => { err.textContent = e.message || 'Помилка зв\'язку'; err.className='msg err'; });
+  inp.addEventListener('keydown', e => { if (e.key==='Enter') go(); });
+  return h('div', {class:'login'},
+    h('h2', {}, 'Гра реального життя'),
+    h('div', {class:'card'}, h('label', {}, 'Введіть код, який дав вчитель'), inp, h('div', {style:'margin-top:12px'}, h('button', {onclick:go}, 'Увійти')), err),
+    !CONFIG.API_URL ? h('p', {class:'muted'}, 'Демо-режим. Коди: DEMO (учень), TEACH (вчитель).') : null);
+}
+
+// ---------- учень: персонаж ----------
+function charView(){
+  const c = S.me.character || {};
+  const f = {};
+  const field = (k, label, type, ph) => { f[k] = h('input', {type:type||'text', value:TXT(c[k]), placeholder:ph||''}); return [h('label', {}, label), f[k]]; };
+  const goal = h('textarea', {}, TXT(c.goal)), notes = h('textarea', {}, TXT(c.notes));
+  goal.value = TXT(c.goal); notes.value = TXT(c.notes);
+  const net = field('net', 'На руки, грн/міс', 'number');
+  const gross = field('gross', 'Зарплата в оголошенні, грн/міс', 'number');
+  const save = () => run(async () => {
+    const d = {}; Object.keys(f).forEach(k => d[k] = f[k].value); d.goal = goal.value; d.notes = notes.value;
+    await api('saveCharacter', {data:d}); S.me = await api('getMe'); render(); say('Збережено');
+  });
+  return h('div', {}, h('h2', {}, 'Мій персонаж'), h('div', {class:'card'},
+    field('cname','Ім\'я персонажа'), h('div', {class:'row'}, h('div', {}, field('age','Вік','number')), h('div', {}, field('city','Місто'))),
+    field('profession','Професія'), gross, net,
+    h('button', {class:'ghost small', style:'margin-top:6px', onclick:() => { f.net.value = Math.round(num(f.gross.value)*0.8); }}, 'Порахувати «на руки» (80%)'),
+    field('rent','Оренда, грн/міс','number'),
+    h('label', {}, 'Моя мета'), goal, h('label', {}, 'Нотатки про персонажа'), notes,
+    h('div', {style:'margin-top:12px'}, h('button', {onclick:save}, 'Зберегти'))));
+}
+
+// ---------- учень: бюджет ----------
+function budgetView(){
+  const cur = S.me.budgets.find(b => Number(b.case) === S.caseNo);
+  const d = cur ? cur.data : {};
+  const inc = h('input', {type:'number', inputmode:'decimal', value: d.income != null ? d.income : TXT((S.me.character||{}).net)});
+  const ins = {}; const out = h('div', {class:'big'}); const sub = h('div', {class:'muted'});
+  const recalc = () => {
+    const spent = CATS.reduce((s,[k]) => s + num(ins[k].value), 0); const cushion = num(inc.value) - spent;
+    out.textContent = fmt(cushion); out.className = 'big ' + (cushion < 0 ? 'neg' : 'pos');
+    sub.textContent = 'Витрати: ' + fmt(spent) + (cushion < 0 ? ' — бюджет не сходиться, подумайте, що скоротити' : '');
+    return {spent, cushion};
+  };
+  CATS.forEach(([k]) => { ins[k] = h('input', {type:'number', inputmode:'decimal', value: d[k] != null ? d[k] : '', oninput:recalc}); });
+  inc.addEventListener('input', recalc);
+  const save = () => run(async () => {
+    const {cushion} = recalc(); const data = {income:num(inc.value)}; CATS.forEach(([k]) => data[k] = num(ins[k].value));
+    await api('saveBudget', {case:S.caseNo, data, cushion}); S.me = await api('getMe'); render(); say('Бюджет збережено');
+  });
+  const el = h('div', {}, h('h2', {}, 'Мій бюджет'), h('p', {class:'muted'}, 'Внесіть цифри, які ви вже порахували на папері.'),
+    h('div', {class:'card'}, h('label', {}, 'Кейс'), caseSelect(S.caseNo, e => { S.caseNo = Number(e.target.value); render(); }),
+      h('label', {}, 'Дохід на руки, грн'), inc, CATS.map(([k,l]) => [h('label', {}, l+', грн'), ins[k]]),
+      h('h3', {}, 'Подушка (лишається)'), out, sub, h('div', {style:'margin-top:12px'}, h('button', {onclick:save}, 'Зберегти'))));
+  recalc(); return el;
+}
+
+// ---------- учень: гаманець ----------
+function walletView(){
+  const rows = S.me.wallet.slice().sort((a,b) => TXT(a.date).localeCompare(TXT(b.date)));
+  const total = S.me.start + rows.reduce((s,r) => s + num(r.amount), 0);
+  const date = h('input', {type:'date', value:today()}), ev = h('input', {placeholder:'Що сталося (наприклад: картка №1, розбитий екран)'}), amt = h('input', {type:'number', inputmode:'decimal', placeholder:'Сума: мінус — витрата, плюс — надходження'});
+  const cs = caseSelect(S.caseNo, e => { S.caseNo = Number(e.target.value); });
+  const fill = h('button', {class:'ghost small', onclick:() => { const b = S.me.budgets.find(b => Number(b.case) === Number(cs.value)); if (!b) return say('Для цього кейсу немає збереженого бюджету', true); ev.value = 'Подушка з бюджету, кейс ' + cs.value; amt.value = b.cushion; }}, 'Підставити подушку з бюджету');
+  const add = () => run(async () => { await api('addWallet', {date:date.value, case:cs.value, event:ev.value, amount:amt.value}); S.me = await api('getMe'); render(); say('Запис додано'); });
+  const del = uid => () => { if (confirm('Видалити запис?')) run(async () => { await api('delWallet', {uid}); S.me = await api('getMe'); render(); }); };
+  return h('div', {}, h('h2', {}, 'Мій гаманець'),
+    h('div', {class:'card'}, h('div', {class:'muted'}, 'Баланс'), h('div', {class:'big '+(total<0?'neg':'')}, fmt(total)), h('div', {class:'muted'}, 'Це зворотний зв\'язок, а не оцінка.')),
+    h('div', {class:'card'}, h('table', {}, h('tr', {}, h('th', {}, 'Дата / подія'), h('th', {class:'num'}, 'Сума'), h('th', {})),
+      h('tr', {}, h('td', {}, 'Стартовий запас гри'), h('td', {class:'num'}, fmt(S.me.start)), h('td', {})),
+      rows.map(r => h('tr', {}, h('td', {}, h('div', {}, TXT(r.event)), h('div', {class:'muted'}, TXT(r.date) + ' · кейс ' + r.case)), h('td', {class:'num '+(num(r.amount)<0?'neg':'pos')}, fmt(num(r.amount))), h('td', {}, h('button', {class:'ghost small', onclick:del(r.uid), 'aria-label':'Видалити'}, '✕')))))),
+    h('div', {class:'card'}, h('h3', {style:'margin-top:0'}, 'Новий запис'), h('label', {}, 'Дата'), date, h('label', {}, 'Кейс'), cs, h('label', {}, 'Подія'), ev, h('label', {}, 'Сума, грн'), amt,
+      h('div', {style:'margin-top:12px;display:flex;gap:8px;flex-wrap:wrap'}, h('button', {onclick:add}, 'Додати'), fill)));
+}
+
+// ---------- учень: рефлексія ----------
+function reflView(){
+  const cur = S.me.reflections.find(r => Number(r.case) === S.caseNo);
+  const t = h('textarea', {}); t.value = cur ? TXT(cur.text) : '';
+  const save = () => run(async () => { await api('saveReflection', {case:S.caseNo, text:t.value}); S.me = await api('getMe'); render(); say('Збережено'); });
+  return h('div', {}, h('h2', {}, 'Рефлексія'), h('div', {class:'card'}, h('label', {}, 'Кейс'), caseSelect(S.caseNo, e => { S.caseNo = Number(e.target.value); render(); }),
+    h('label', {}, 'Що я зрозумів(ла) або зробив(ла) би інакше?'), t, h('div', {style:'margin-top:12px'}, h('button', {onclick:save}, 'Зберегти'))));
+}
+
+// ---------- довідка ----------
+function refView(){
+  const groups = {}; S.ref.forEach(r => (groups[r.section] = groups[r.section] || []).push(r));
+  return h('div', {}, h('h2', {}, 'Довідка'), Object.keys(groups).map(sec => h('details', {}, h('summary', {}, sec),
+    h('div', {}, h('table', {}, groups[sec].map(r => h('tr', {}, h('td', {}, r.name), h('td', {}, TXT(r.value), r.note ? h('div', {class:'muted'}, TXT(r.note)) : null))))))));
+}
+
+// ---------- вчитель ----------
+const balanceOf = (A, id) => A.start + A.wallet.filter(w => w.id === id).reduce((s,w) => s + num(w.amount), 0);
+function studentsView(){
+  const A = S.all;
+  if (S.sel) return studentDetail(S.sel);
+  return h('div', {}, h('h2', {}, 'Учні'), h('p', {class:'muted'}, 'Список за іменами, без рейтингу.'),
+    h('div', {class:'card'}, h('table', {}, h('tr', {}, h('th', {}, 'Учень'), h('th', {class:'num'}, 'Бюджети'), h('th', {class:'num'}, 'Рефл.'), h('th', {class:'num'}, 'Гаманець')),
+      A.students.map(s => { const c = A.chars.find(c => c.id === s.id);
+        return h('tr', {class:'click', onclick:() => { S.sel = s.id; render(); }}, h('td', {}, h('div', {}, s.name), h('div', {class:'muted'}, c ? TXT(c.cname) + (c.profession ? ', ' + c.profession : '') : 'картку не заповнено')),
+          h('td', {class:'num'}, A.budgets.filter(b => b.id === s.id).length), h('td', {class:'num'}, A.refl.filter(r => r.id === s.id).length), h('td', {class:'num'}, fmt(balanceOf(A, s.id)))); }))),
+    h('button', {class:'ghost', onclick:() => run(async () => { await loadData(); render(); say('Оновлено'); })}, 'Оновити'));
+}
+function studentDetail(id){
+  const A = S.all, st = A.students.find(s => s.id === id), c = A.chars.find(c => c.id === id) || {};
+  const n = S.caseNo;
+  const b = A.budgets.find(b => b.id === id && Number(b.case) === n);
+  const g = A.grades.find(g => g.id === id && Number(g.case) === n) || {};
+  const note = A.notes.find(x => x.id === id && Number(x.case) === n);
+  const dr = A.drawn.find(x => x.id === id && Number(x.case) === n);
+  const refl = A.refl.find(r => r.id === id && Number(r.case) === n);
+  const gi = {}; ['calc','reason','team','refl'].forEach(k => gi[k] = h('input', {type:'number', min:0, max:100, inputmode:'numeric', value:TXT(g[k])}));
+  const total = () => ['calc','reason','team','refl'].every(k => gi[k].value !== '') ? Math.round(num(gi.calc.value)*0.4 + num(gi.reason.value)*0.3 + num(gi.team.value)*0.2 + num(gi.refl.value)*0.1) + '%' : '—';
+  const tot = h('b', {}, total()); Object.values(gi).forEach(i => i.addEventListener('input', () => tot.textContent = total()));
+  const nt = h('textarea', {}); nt.value = note ? TXT(note.text) : '';
+  const cardSel = h('select', {}, h('option', {value:''}, '—'), A.cards.map(k => h('option', {value:k.no}, '№' + k.no + ' · ' + k.event))); cardSel.value = dr ? String(dr.card) : '';
+  const saveAll = () => run(async () => {
+    await api('saveGrade', {student:id, case:n, calc:gi.calc.value, reason:gi.reason.value, team:gi.team.value, refl:gi.refl.value});
+    await api('saveNote', {student:id, case:n, text:nt.value});
+    if (cardSel.value !== '') await api('saveDrawn', {student:id, case:n, card:cardSel.value});
+    S.all = await api('overview'); render(); say('Збережено');
+  });
+  const w = A.wallet.filter(w => w.id === id);
+  return h('div', {}, h('button', {class:'ghost small', onclick:() => { S.sel = null; render(); }}, '← Усі учні'), h('h2', {style:'margin-top:12px'}, st.name),
+    h('div', {class:'card'}, h('b', {}, TXT(c.cname) || 'Картку не заповнено'), h('div', {class:'muted'}, [c.age && c.age + ' р.', c.city, c.profession].filter(Boolean).join(', ')),
+      c.net ? h('div', {}, 'На руки: ' + fmt(num(c.net)) + (c.rent ? ', оренда: ' + fmt(num(c.rent)) : '')) : null, c.goal ? h('div', {}, 'Мета: ' + c.goal) : null),
+    h('div', {class:'card'}, h('div', {class:'muted'}, 'Баланс гаманця'), h('div', {class:'big'}, fmt(balanceOf(A, id))),
+      w.length ? h('table', {}, w.map(r => h('tr', {}, h('td', {}, TXT(r.event), h('div', {class:'muted'}, TXT(r.date) + ' · кейс ' + r.case)), h('td', {class:'num'}, fmt(num(r.amount)))))) : h('div', {class:'muted'}, 'Записів немає')),
+    h('div', {class:'card'}, h('label', {style:'margin-top:0'}, 'Кейс'), caseSelect(n, e => { S.caseNo = Number(e.target.value); render(); }),
+      h('h3', {}, 'Бюджет'), b ? h('div', {}, 'Дохід ' + fmt(num(b.data.income)) + ', подушка ' + fmt(num(b.cushion)), h('div', {class:'muted'}, CATS.map(([k,l]) => l + ': ' + num(b.data[k])).join(' · '))) : h('div', {class:'muted'}, 'Не внесено'),
+      h('h3', {}, 'Рефлексія'), refl && refl.text ? h('div', {}, refl.text) : h('div', {class:'muted'}, 'Не написано'),
+      h('h3', {}, 'Оцінка за кейс, 0–100% за критерієм'),
+      h('div', {class:'row'}, h('div', {}, h('label', {}, 'Розрахунки (40%)'), gi.calc), h('div', {}, h('label', {}, 'Обґрунтування (30%)'), gi.reason)),
+      h('div', {class:'row'}, h('div', {}, h('label', {}, 'Команда (20%)'), gi.team), h('div', {}, h('label', {}, 'Рефлексія (10%)'), gi.refl)),
+      h('div', {style:'margin-top:8px'}, 'Разом: ', tot),
+      h('label', {}, 'Картка несподіваної витрати'), cardSel, h('label', {}, 'Спостереження'), nt,
+      h('div', {style:'margin-top:12px'}, h('button', {onclick:saveAll}, 'Зберегти'))));
+}
+function cardsView(){
+  const A = S.all;
+  return h('div', {}, h('h2', {}, 'Картки несподіваних витрат'), h('div', {class:'card'}, h('table', {}, h('tr', {}, h('th', {}, '№'), h('th', {}, 'Подія'), h('th', {class:'num'}, 'Сума'), h('th', {class:'num'}, 'Витягнули')),
+    A.cards.map(k => { const who = A.drawn.filter(d => Number(d.card) === Number(k.no)).map(d => (A.students.find(s => s.id === d.id) || {name:'?'}).name + ' (к.' + d.case + ')');
+      return h('tr', {}, h('td', {}, k.no), h('td', {}, k.event), h('td', {class:'num'}, num(k.amount) ? fmt(num(k.amount)) : 'див. умову'), h('td', {class:'num'}, who.length ? who.join(', ') : '—')); }))));
+}
+
+// ---------- демо-режим ----------
+const DEMO_REF = [{section:'Оренда (міс.)',name:'Київ',value:'27 000 грн',note:''},{section:'Оренда (міс.)',name:'Львівська область',value:'19 000 грн',note:''},{section:'Словник',name:'Подушка',value:'Гроші, що лишаються після планових витрат місяця',note:''}];
+const DEMO_CARDS = [[1,'Зламався екран телефона',-2500],[2,'Термінова пломба',-1800],[7,'Оренда +10%',0],[8,'Родина надіслала гроші',1500]].map(([no,event,amount]) => ({no,event,amount}));
+function mdb(){ try { const j = localStorage.getItem('gorl_demo'); if (j) return JSON.parse(j); } catch(e){}
+  return { students:[{id:'s01',name:'Учень 1',code:'DEMO'},{id:'s02',name:'Учень 2',code:'DEMO2'}], chars:[], budgets:[], wallet:[], refl:[], grades:[], notes:[], drawn:[] }; }
+function msave(d){ try { localStorage.setItem('gorl_demo', JSON.stringify(d)); } catch(e){} }
+function mock(action, p){
+  const db = mdb(), code = S.code.toUpperCase();
+  if (code === 'TEACH') {
+    if (action === 'login') return {id:'t00', name:'Вчитель', role:'teacher'};
+    if (action === 'reference') return {ref:DEMO_REF};
+    const up = (arr, m, o) => { const i = arr.findIndex(x => Object.keys(m).every(k => String(x[k]) === String(m[k]))); const r = Object.assign({}, i>=0?arr[i]:{}, m, o); if (i>=0) arr[i]=r; else arr.push(r); };
+    if (action === 'saveGrade') { up(db.grades, {id:p.student, case:p.case}, {calc:p.calc, reason:p.reason, team:p.team, refl:p.refl}); msave(db); return {}; }
+    if (action === 'saveNote') { up(db.notes, {id:p.student, case:p.case}, {text:p.text}); msave(db); return {}; }
+    if (action === 'saveDrawn') { up(db.drawn, {id:p.student, case:p.case}, {card:p.card}); msave(db); return {}; }
+    if (action === 'overview') return Object.assign({}, db, {start:5000, cards:DEMO_CARDS, students:db.students.map(s => ({id:s.id, name:s.name}))});
+  }
+  const u = db.students.find(s => s.code === code);
+  if (!u) throw new Error('Невірний код (у демо: DEMO або TEACH)');
+  const id = u.id;
+  if (action === 'login') return {id, name:u.name, role:'student'};
+  if (action === 'reference') return {ref:DEMO_REF};
+  if (action === 'getMe') return {start:5000, character:db.chars.find(c => c.id === id) || null, budgets:db.budgets.filter(b => b.id === id), wallet:db.wallet.filter(w => w.id === id), reflections:db.refl.filter(r => r.id === id)};
+  if (action === 'saveCharacter') { db.chars = db.chars.filter(c => c.id !== id); db.chars.push(Object.assign({id}, p.data)); }
+  if (action === 'saveBudget') { db.budgets = db.budgets.filter(b => !(b.id === id && Number(b.case) === Number(p.case))); db.budgets.push({id, case:p.case, data:p.data, cushion:p.cushion}); }
+  if (action === 'addWallet') { if (!TXT(p.event).trim()) throw new Error('Опишіть подію'); if (p.amount === '' || isNaN(Number(p.amount))) throw new Error('Сума має бути числом'); db.wallet.push({uid:Math.random().toString(36).slice(2,10), id, date:p.date, case:p.case, event:p.event, amount:Number(p.amount)}); }
+  if (action === 'delWallet') db.wallet = db.wallet.filter(w => !(w.uid === p.uid && w.id === id));
+  if (action === 'saveReflection') { db.refl = db.refl.filter(r => !(r.id === id && Number(r.case) === Number(p.case))); db.refl.push({id, case:p.case, text:p.text}); }
+  msave(db); return {};
+}
+
+// ---------- старт ----------
+if (S.code) login(S.code).catch(() => { S.user = null; render(); }); else render();
+</script>
+</body>
+</html>
